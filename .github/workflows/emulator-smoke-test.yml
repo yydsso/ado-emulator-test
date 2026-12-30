@@ -36,6 +36,34 @@ jobs:
           unzip -q *module*.zip -d ../module-extracted
           cat ../module-extracted/module.prop
           python3 -c "import json; d=json.load(open('../module-extracted/rules.json')); print('rules groups:', len(d['rules']))"
+      - name: Write smoke script
+        run: |
+          cat > smoke.sh <<'EOS'
+          set +e
+          REPORT=report.txt
+          echo "== emulator smoke report ==" > $REPORT
+          adb root
+          adb wait-for-device
+          echo "device abi: $(adb shell getprop ro.product.cpu.abi)" | tee -a $REPORT
+          APK=$(ls pkg/*.apk | head -1)
+          echo "installing $APK" | tee -a $REPORT
+          adb install -r "$APK" 2>&1 | tee -a $REPORT
+          adb shell pm list packages | grep dev.ado.optimizer | tee -a $REPORT
+          adb shell am start -n dev.ado.optimizer/.MainActivity 2>&1 | tee -a $REPORT
+          sleep 10
+          echo "app pid: $(adb shell pidof dev.ado.optimizer)" | tee -a $REPORT
+          adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | tee -a $REPORT
+          adb exec-out screencap -p > screenshot.png
+          adb shell mkdir -p /data/adb/modules
+          adb push module-extracted /data/adb/modules/ai_device_optimizer 2>&1 | tail -2 | tee -a $REPORT
+          adb shell 'ls -l /data/adb/modules/ai_device_optimizer/bin/ado; cat /data/adb/modules/ai_device_optimizer/module.prop' | tee -a $REPORT
+          adb shell 'chmod 755 /data/adb/modules/ai_device_optimizer/bin/ado; /data/adb/modules/ai_device_optimizer/bin/ado --help; echo ado-exit:$?' 2>&1 | head -5 | tee -a $REPORT
+          adb logcat -d > logcat.txt
+          grep -iE 'FATAL EXCEPTION' logcat.txt | head -20 | tee -a $REPORT
+          cat $REPORT
+          adb shell pm list packages | grep -q dev.ado.optimizer
+          EOS
+          cat smoke.sh
       - name: Run emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -44,30 +72,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            set +e
-            REPORT=report.txt
-            echo "== emulator smoke report ==" > $REPORT
-            adb root
-            adb wait-for-device
-            echo "device abi: $(adb shell getprop ro.product.cpu.abi)" | tee -a $REPORT
-            APK=$(ls pkg/*.apk | head -1)
-            echo "installing $APK" | tee -a $REPORT
-            adb install -r "$APK" 2>&1 | tee -a $REPORT
-            adb shell pm list packages | grep dev.ado.optimizer | tee -a $REPORT
-            adb shell am start -n dev.ado.optimizer/.MainActivity 2>&1 | tee -a $REPORT
-            sleep 10
-            echo "app pid: $(adb shell pidof dev.ado.optimizer)" | tee -a $REPORT
-            adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | tee -a $REPORT
-            adb exec-out screencap -p > screenshot.png
-            adb shell mkdir -p /data/adb/modules
-            adb push module-extracted /data/adb/modules/ai_device_optimizer 2>&1 | tail -2 | tee -a $REPORT
-            adb shell 'ls -l /data/adb/modules/ai_device_optimizer/bin/ado; cat /data/adb/modules/ai_device_optimizer/module.prop' | tee -a $REPORT
-            adb shell 'chmod 755 /data/adb/modules/ai_device_optimizer/bin/ado; /data/adb/modules/ai_device_optimizer/bin/ado --help; echo ado-exit:$?' 2>&1 | head -5 | tee -a $REPORT
-            adb logcat -d > logcat.txt
-            grep -iE 'FATAL EXCEPTION' logcat.txt | head -20 | tee -a $REPORT
-            cat $REPORT
-            adb shell pm list packages | grep -q dev.ado.optimizer
+          script: bash smoke.sh
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -79,4 +84,3 @@ jobs:
             logcat.txt
             package-sha256.txt
           if-no-files-found: ignore
-
