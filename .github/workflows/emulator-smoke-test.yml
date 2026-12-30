@@ -35,33 +35,78 @@ jobs:
           mkdir -p ../module-extracted
           unzip -q *module*.zip -d ../module-extracted
           cat ../module-extracted/module.prop
-          python3 -c "import json; d=json.load(open('../module-extracted/rules.json')); print('rules groups:', len(d['rules']))"
       - name: Write smoke script
         run: |
+          cat > old-applist.conf <<'EOF'
+          # old state seed: 13-rule era plus one user custom rule
+          com.tencent.mm=e-core,p-core {
+          	RenderThread=hp-core
+          	main=p-core,hp-core
+          }
+          com.tencent.mm:push=e-core
+          com.tencent.mobileqq {
+          	RenderThread=hp-core
+          	main=p-core,hp-core
+          }
+          com.ss.android.ugc.aweme {
+          	RenderThread=hp-core
+          	main=p-core,hp-core
+          }
+          com.coolapk.market {
+          	main=p-core
+          }
+          com.example.customtest {
+          	main=p-core
+          }
+          EOF
           cat > smoke.sh <<'EOS'
           set +e
           REPORT=report.txt
-          echo "== emulator smoke report ==" > $REPORT
+          echo "== emulator deep smoke report ==" > $REPORT
           adb root
           adb wait-for-device
           echo "device abi: $(adb shell getprop ro.product.cpu.abi)" | tee -a $REPORT
           APK=$(ls pkg/*.apk | head -1)
-          echo "installing $APK" | tee -a $REPORT
           adb install -r "$APK" 2>&1 | tee -a $REPORT
-          adb shell pm list packages | grep dev.ado.optimizer | tee -a $REPORT
           adb shell am start -n dev.ado.optimizer/.MainActivity 2>&1 | tee -a $REPORT
-          sleep 10
+          sleep 8
           echo "app pid: $(adb shell pidof dev.ado.optimizer)" | tee -a $REPORT
-          adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | tee -a $REPORT
-          adb exec-out screencap -p > screenshot.png
+          echo "-- seed old state (13-rule era + custom rule) --" | tee -a $REPORT
+          adb shell mkdir -p /data/adb/ado-state-v3
+          adb push old-applist.conf /data/adb/ado-state-v3/applist.conf
+          echo "seeded active lines: $(adb shell 'grep -c = /data/adb/ado-state-v3/applist.conf')" | tee -a $REPORT
+          echo "-- install module + customize --" | tee -a $REPORT
           adb shell mkdir -p /data/adb/modules
-          adb push module-extracted /data/adb/modules/ai_device_optimizer 2>&1 | tail -2 | tee -a $REPORT
-          adb shell 'ls -l /data/adb/modules/ai_device_optimizer/bin/ado; cat /data/adb/modules/ai_device_optimizer/module.prop' | tee -a $REPORT
-          adb shell 'chmod 755 /data/adb/modules/ai_device_optimizer/bin/ado; /data/adb/modules/ai_device_optimizer/bin/ado --help; echo ado-exit:$?' 2>&1 | head -5 | tee -a $REPORT
+          adb push module-extracted /data/adb/modules/ai_device_optimizer 2>&1 | tail -1 | tee -a $REPORT
+          adb shell 'chmod 755 /data/adb/modules/ai_device_optimizer/bin/ado /data/adb/modules/ai_device_optimizer/*.sh'
+          adb shell '/data/adb/modules/ai_device_optimizer/bin/ado customize /data/adb/modules/ai_device_optimizer; echo customize-exit:$?' 2>&1 | tail -3 | tee -a $REPORT
+          echo "-- start daemon via service.sh --" | tee -a $REPORT
+          timeout 15 adb shell 'nohup sh /data/adb/modules/ai_device_optimizer/service.sh >/dev/null 2>&1 & echo started' | tee -a $REPORT
+          sleep 30
+          echo "ado processes:" | tee -a $REPORT
+          adb shell 'ps -A | grep -i ado' | tee -a $REPORT
+          echo "daemon.pid: $(adb shell 'cat /data/adb/ado-state-v3/run/daemon.pid 2>/dev/null')" | tee -a $REPORT
+          echo "service-state: $(adb shell 'cat /data/adb/ado-state-v3/run/service-state.json 2>/dev/null')" | tee -a $REPORT
+          echo "applist-sync: $(adb shell 'cat /data/adb/ado-state-v3/run/applist-sync.json 2>/dev/null')" | tee -a $REPORT
+          adb shell '/data/adb/modules/ai_device_optimizer/bin/ado status' > status.json 2>&1
+          echo "status head: $(head -c 1500 status.json)" | tee -a $REPORT
+          ACTIVE=$(adb shell 'grep -cvE "^[[:space:]]*(#|//|$)" /data/adb/ado-state-v3/applist.conf')
+          echo "active applist lines after upgrade: $ACTIVE" | tee -a $REPORT
+          adb shell 'grep -c customtest /data/adb/ado-state-v3/applist.conf' > custom.txt
+          echo "custom rule preserved count: $(cat custom.txt)" | tee -a $REPORT
+          echo "-- service log tail --" | tee -a $REPORT
+          adb shell 'tail -20 /data/adb/ado-state-v3/logs/service-sh.log 2>/dev/null' | tee -a $REPORT
+          adb exec-out screencap -p > screenshot.png
           adb logcat -d > logcat.txt
-          grep -iE 'FATAL EXCEPTION' logcat.txt | head -20 | tee -a $REPORT
+          grep -iE 'FATAL EXCEPTION' logcat.txt | head -5 | tee -a $REPORT
           cat $REPORT
-          adb shell pm list packages | grep -q dev.ado.optimizer
+          FAIL=0
+          adb shell pm list packages | grep -q dev.ado.optimizer || FAIL=1
+          [ "$ACTIVE" -ge 100 ] || FAIL=1
+          grep -q customtest custom.txt || [ "$(cat custom.txt)" -ge 1 ] || FAIL=1
+          adb shell 'test -s /data/adb/ado-state-v3/run/daemon.pid' || FAIL=1
+          echo "deep-smoke FAIL=$FAIL"
+          exit $FAIL
           EOS
           cat smoke.sh
       - name: Run emulator smoke test
@@ -82,5 +127,6 @@ jobs:
             report.txt
             screenshot.png
             logcat.txt
+            status.json
             package-sha256.txt
           if-no-files-found: ignore
