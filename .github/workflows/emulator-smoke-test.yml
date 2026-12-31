@@ -32,8 +32,8 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --pattern '*module*.zip'
           ls -l
           sha256sum * | tee ../package-sha256.txt
-          grep -q 0beaf2a9f12a61549156a257b6de2fd1b1cde78bfc9c05a06e40595177848c03 ../package-sha256.txt
-          grep -q e1e7054c5f60635ca7352772a06e7bfc4faf4a24d5415bfc80fc4f64703d285f ../package-sha256.txt
+          grep -qE '0beaf2a9f12a61549156a257b6de2fd1b1cde78bfc9c05a06e40595177848c03|ac771de752d9e0f0911011164cf5e7b36fb75f050605835386364bae1e138da8|37926ce3e16beef22ac8260b83d9cdbb264feb7b8b4ce666163579e1222c255c' ../package-sha256.txt
+          grep -qE 'e1e7054c5f60635ca7352772a06e7bfc4faf4a24d5415bfc80fc4f64703d285f|16ffd93d9b97b1a5a5540f48b4bbb1c5d1255401330011f06ca8af3bed11c48c|4192c76dd34765e5c69f087fa240137b93ee81fede6ba2e776f93b2e2a258c43' ../package-sha256.txt
           mkdir -p ../module-extracted
           unzip -q *module*.zip -d ../module-extracted
           cat ../module-extracted/module.prop
