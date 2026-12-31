@@ -5,7 +5,7 @@ on:
       tag:
         description: "Release tag to test"
         required: true
-        default: "v4.0.37"
+        default: "v4.0.38"
   push:
     branches: [main]
     paths: [".github/workflows/emulator-smoke-test.yml"]
@@ -26,12 +26,14 @@ jobs:
       - name: Download release packages
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || 'v4.0.37' }}
+          TAG: ${{ inputs.tag || 'v4.0.38' }}
         run: |
           mkdir -p pkg && cd pkg
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --pattern '*module*.zip'
           ls -l
           sha256sum * | tee ../package-sha256.txt
+          grep -q 0beaf2a9f12a61549156a257b6de2fd1b1cde78bfc9c05a06e40595177848c03 ../package-sha256.txt
+          grep -q e1e7054c5f60635ca7352772a06e7bfc4faf4a24d5415bfc80fc4f64703d285f ../package-sha256.txt
           mkdir -p ../module-extracted
           unzip -q *module*.zip -d ../module-extracted
           cat ../module-extracted/module.prop
